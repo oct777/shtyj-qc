@@ -822,12 +822,6 @@ img {
     }
 }
 
-to {
-        opacity: 1;
-        transform: scale(1);
-    }
-}
-
 .lightbox:not(.hidden) {
     animation: lightboxOpen 170ms ease both;
 }
@@ -853,7 +847,14 @@ to {
     .reveal-item,
     .reveal-item.is-visible,
     .lightbox:not(.hidden),
+    .lightbox:not(.hidden) .lightbox-stage img {
+        animation: none !important;
+        transition: none !important;
+        opacity: 1 !important;
+        transform: none !important;
     }
+}
+
 
 
 /* ==========================
