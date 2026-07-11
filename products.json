@@ -1,0 +1,49 @@
+{
+  "products": [
+    {
+      "id": "ss04-bleu-clare",
+      "name": "SS04 Bleu Clare",
+      "season": "Spring / Summer 2004",
+      "folder": "SS04 Bleu Clare",
+      "cover": "cover.jpg",
+      "categories": [
+        "back",
+        "front",
+        "fit-pics",
+        "hardware",
+        "tags",
+        "natural-lighting"
+      ]
+    },
+    {
+      "id": "ss03-follow-me-clawmarks",
+      "name": "SS03 Follow Me Clawmarks",
+      "season": "Spring / Summer 2003",
+      "folder": "SS03 Follow Me Clawmarks",
+      "cover": "cover.jpg",
+      "categories": [
+        "back",
+        "front",
+        "fit-pics",
+        "hardware",
+        "tags",
+        "natural-lighting"
+      ]
+    },
+    {
+      "id": "aw05-faded-clawmarks",
+      "name": "AW05 Faded Clawmarks",
+      "season": "Autumn / Winter 2005",
+      "folder": "AW05 Faded Clawmarks",
+      "cover": "cover.jpg",
+      "categories": [
+        "back",
+        "front",
+        "fit-pics",
+        "hardware",
+        "tags",
+        "natural-lighting"
+      ]
+    }
+  ]
+}
