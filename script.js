@@ -5,6 +5,8 @@ const lightbox = document.getElementById("lightbox");
 const lightboxImage = document.getElementById("lightboxImage");
 const lightboxTitle = document.getElementById("lightboxTitle");
 const imageCounter = document.getElementById("imageCounter");
+const lightboxStage = document.querySelector(".lightbox-stage");
+const lightboxBottom = document.querySelector(".lightbox-bottom");
 
 const closeLightboxButton = document.getElementById("closeLightbox");
 const previousImageButton = document.getElementById("previousImage");
@@ -17,6 +19,14 @@ let currentImages = [];
 let currentImageIndex = 0;
 let firstPageRender = true;
 let renderToken = 0;
+
+let zoomLevel = 1;
+let panX = 0;
+let panY = 0;
+let dragging = false;
+let dragStartX = 0;
+let dragStartY = 0;
+let hoverTimers = [];
 
 function escapeHtml(value) {
     return String(value)
@@ -56,11 +66,17 @@ function wait(milliseconds) {
     });
 }
 
+function clearHoverTimers() {
+    hoverTimers.forEach((timer) => clearInterval(timer));
+    hoverTimers = [];
+}
+
 function revealItems() {
     const items = app.querySelectorAll(".reveal-item");
 
     items.forEach((item, index) => {
         const limitedIndex = Math.min(index, 14);
+
         item.style.setProperty(
             "--reveal-delay",
             `${limitedIndex * 42}ms`
@@ -83,6 +99,8 @@ async function renderPage(
         scrollToTop = true
     } = {}
 ) {
+    clearHoverTimers();
+
     const thisRender = ++renderToken;
 
     if (transition && !firstPageRender) {
@@ -200,6 +218,90 @@ async function openPageFromUrl() {
     await showProduct(product, false);
 }
 
+async function loadCategoryImages(product, category) {
+    const basePath = [
+        "qc",
+        encodePathPart(product.folder),
+        encodePathPart(category)
+    ].join("/");
+
+    try {
+        const filenames = await fetchJson(`${basePath}/photos.json`);
+
+        if (!Array.isArray(filenames)) {
+            return [];
+        }
+
+        return filenames.map((filename) => {
+            return `${basePath}/${encodePathPart(filename)}`;
+        });
+    } catch (error) {
+        console.warn(error);
+        return [];
+    }
+}
+
+async function loadProductPreviewImages(product) {
+    const previewImages = [buildProductCoverPath(product)];
+
+    for (const category of product.categories) {
+        if (previewImages.length >= 4) {
+            break;
+        }
+
+        const images = await loadCategoryImages(product, category);
+
+        if (images.length > 0) {
+            previewImages.push(images[0]);
+        }
+    }
+
+    return [...new Set(previewImages)];
+}
+
+function startProductHoverPreview(card, image, previewImages) {
+    if (previewImages.length < 2) {
+        return;
+    }
+
+    let previewIndex = 0;
+    let interval = null;
+
+    const swapImage = () => {
+        previewIndex = (previewIndex + 1) % previewImages.length;
+        image.classList.add("preview-swapping");
+
+        window.setTimeout(() => {
+            image.src = previewImages[previewIndex];
+            image.classList.remove("preview-swapping");
+        }, 130);
+    };
+
+    card.addEventListener("mouseenter", () => {
+        if (interval) {
+            return;
+        }
+
+        interval = window.setInterval(swapImage, 1050);
+        hoverTimers.push(interval);
+    });
+
+    card.addEventListener("mouseleave", () => {
+        if (interval) {
+            clearInterval(interval);
+            interval = null;
+        }
+
+        previewIndex = 0;
+        image.classList.add("preview-swapping");
+
+        window.setTimeout(() => {
+            image.src = previewImages[0];
+            image.classList.remove("preview-swapping");
+        }, 130);
+    });
+}
+
 async function showHomepage(pushHistory = true) {
     currentProduct = null;
     currentCategory = null;
@@ -223,6 +325,7 @@ async function showHomepage(pushHistory = true) {
                     <img
                         src="${safeCover}"
                         alt="${safeName}"
+                        data-preview-image
                         onerror="this.style.display='none'"
                     >
                 </div>
@@ -271,35 +374,25 @@ async function showHomepage(pushHistory = true) {
         return;
     }
 
-    document.querySelectorAll(".product-card").forEach((button) => {
+    const cards = [...document.querySelectorAll(".product-card")];
+
+    cards.forEach((button) => {
         button.addEventListener("click", () => {
             const index = Number(button.dataset.productIndex);
             showProduct(products[index]);
         });
     });
-}
 
-async function loadCategoryImages(product, category) {
-    const basePath = [
-        "qc",
-        encodePathPart(product.folder),
-        encodePathPart(category)
-    ].join("/");
+    await Promise.all(
+        cards.map(async (card) => {
+            const index = Number(card.dataset.productIndex);
+            const product = products[index];
+            const image = card.querySelector("[data-preview-image]");
+            const previewImages = await loadProductPreviewImages(product);
 
-    try {
-        const filenames = await fetchJson(`${basePath}/photos.json`);
-
-        if (!Array.isArray(filenames)) {
-            return [];
-        }
-
-        return filenames.map((filename) => {
-            return `${basePath}/${encodePathPart(filename)}`;
-        });
-    } catch (error) {
-        console.warn(error);
-        return [];
-    }
+            startProductHoverPreview(card, image, previewImages);
+        })
+    );
 }
 
 async function showProduct(product, pushHistory = true) {
@@ -327,31 +420,59 @@ async function showProduct(product, pushHistory = true) {
 
             return {
                 category,
-                count: images.length
+                count: images.length,
+                preview: images[0] || null
             };
         })
     );
 
-    const categoryRows = categoryData.map((item, index) => {
+    const visibleCategories = categoryData.filter((item) => {
+        return item.count > 0;
+    });
+
+    const categoryCards = visibleCategories.map((item) => {
         const safeCategory = escapeHtml(item.category);
         const displayName = escapeHtml(categoryLabel(item.category));
 
+        const previewMarkup = item.preview
+            ? `
+                <img
+                    src="${item.preview}"
+                    alt="${displayName} preview"
+                    loading="lazy"
+                >
+            `
+            : `
+                <div class="category-preview-placeholder">
+                    No preview
+                </div>
+            `;
+
         return `
             <button
-                class="category-row reveal-item"
+                class="category-preview-card reveal-item"
                 data-category="${safeCategory}"
             >
-                <span class="category-index">
-                    ${formatNumber(index + 1)}
-                </span>
+                <div class="category-preview-image">
+                    ${previewMarkup}
+                </div>
 
-                <span class="category-name">${displayName}</span>
+                <div class="category-preview-info">
+                    <div class="category-preview-top">
+                        <span class="category-preview-name">
+                            ${displayName}
+                        </span>
 
-                <span class="category-count">
-                    ${item.count} ${item.count === 1 ? "image" : "images"}
-                </span>
+                        <span class="category-preview-arrow">
+                            →
+                        </span>
+                    </div>
 
-                <span class="category-arrow">→</span>
+                    <span class="category-preview-count">
+                        ${item.count}
+                        ${item.count === 1 ? "image" : "images"}
+                    </span>
+                </div>
             </button>
         `;
     }).join("");
@@ -383,8 +504,8 @@ async function showProduct(product, pushHistory = true) {
 
                 <div class="product-hero-index">
                     <span>
-                        ${product.categories.length}
-                        ${product.categories.length === 1
+                        ${visibleCategories.length}
+                        ${visibleCategories.length === 1
                             ? "category"
                             : "categories"}
                     </span>
@@ -399,9 +520,19 @@ async function showProduct(product, pushHistory = true) {
             <h2 class="categories-title">Image Index</h2>
         </section>
 
-        <div class="category-list">
-            ${categoryRows}
-        </div>
+        ${
+            visibleCategories.length > 0
+                ? `
+                    <div class="category-preview-grid">
+                        ${categoryCards}
+                    </div>
+                `
+                : `
+                    <section class="empty-message reveal-item">
+                        No photographs are currently available.
+                    </section>
+                `
+        }
     `);
 
     if (!rendered) {
@@ -412,11 +543,13 @@ async function showProduct(product, pushHistory = true) {
         .getElementById("backToProducts")
         .addEventListener("click", showHomepage);
 
-    document.querySelectorAll(".category-row").forEach((button) => {
-        button.addEventListener("click", () => {
-            showGallery(product, button.dataset.category);
+    document
+        .querySelectorAll(".category-preview-card")
+        .forEach((button) => {
+            button.addEventListener("click", () => {
+                showGallery(product, button.dataset.category);
+            });
         });
-    });
 }
 
 async function showGallery(
@@ -518,12 +651,82 @@ async function showGallery(
     });
 }
 
+function ensureLightboxTools() {
+    if (document.getElementById("zoomInButton")) {
+        return;
+    }
+
+    const tools = document.createElement("div");
+    tools.className = "lightbox-tools";
+
+    tools.innerHTML = `
+        <button id="zoomOutButton" class="lightbox-tool">−</button>
+        <button id="zoomResetButton" class="lightbox-tool">100%</button>
+        <button id="zoomInButton" class="lightbox-tool">+</button>
+    `;
+
+    lightboxBottom.appendChild(tools);
+
+    document
+        .getElementById("zoomOutButton")
+        .addEventListener("click", () => {
+            setZoom(zoomLevel - 0.25);
+        });
+
+    document
+        .getElementById("zoomResetButton")
+        .addEventListener("click", resetZoom);
+
+    document
+        .getElementById("zoomInButton")
+        .addEventListener("click", () => {
+            setZoom(zoomLevel + 0.25);
+        });
+}
+
+function applyImageTransform() {
+    lightboxImage.style.transform =
+        `translate(${panX}px, ${panY}px) scale(${zoomLevel})`;
+
+    lightboxStage.classList.toggle(
+        "is-zoomed",
+        zoomLevel > 1
+    );
+
+    const resetButton = document.getElementById("zoomResetButton");
+
+    if (resetButton) {
+        resetButton.textContent = `${Math.round(zoomLevel * 100)}%`;
+    }
+}
+
+function setZoom(nextZoom) {
+    zoomLevel = Math.min(4, Math.max(1, nextZoom));
+
+    if (zoomLevel === 1) {
+        panX = 0;
+        panY = 0;
+    }
+
+    applyImageTransform();
+}
+
+function resetZoom() {
+    zoomLevel = 1;
+    panX = 0;
+    panY = 0;
+    applyImageTransform();
+}
+
 function openLightbox(index) {
     if (!currentImages.length) {
         return;
     }
 
+    ensureLightboxTools();
+
     currentImageIndex = index;
+    resetZoom();
     updateLightbox();
 
     lightbox.classList.remove("hidden");
@@ -533,9 +736,12 @@ function openLightbox(index) {
 function closeLightbox() {
     lightbox.classList.add("hidden");
     document.body.classList.remove("lightbox-open");
+    resetZoom();
 }
 
 function updateLightbox() {
+    resetZoom();
+
     lightboxImage.src = currentImages[currentImageIndex];
 
     lightboxTitle.textContent = [
@@ -573,6 +779,64 @@ function showNextImage() {
     updateLightbox();
 }
 
+lightboxStage.addEventListener("wheel", (event) => {
+    if (lightbox.classList.contains("hidden")) {
+        return;
+    }
+
+    event.preventDefault();
+
+    const direction = event.deltaY < 0 ? 0.2 : -0.2;
+    setZoom(zoomLevel + direction);
+}, { passive: false });
+
+lightboxStage.addEventListener("dblclick", () => {
+    if (zoomLevel === 1) {
+        setZoom(2);
+    } else {
+        resetZoom();
+    }
+});
+
+lightboxStage.addEventListener("pointerdown", (event) => {
+    if (zoomLevel <= 1) {
+        return;
+    }
+
+    dragging = true;
+    dragStartX = event.clientX - panX;
+    dragStartY = event.clientY - panY;
+
+    lightboxStage.classList.add("is-dragging");
+    lightboxStage.setPointerCapture(event.pointerId);
+});
+
+lightboxStage.addEventListener("pointermove", (event) => {
+    if (!dragging) {
+        return;
+    }
+
+    panX = event.clientX - dragStartX;
+    panY = event.clientY - dragStartY;
+
+    applyImageTransform();
+});
+
+function stopDragging(event) {
+    dragging = false;
+    lightboxStage.classList.remove("is-dragging");
+
+    if (
+        event.pointerId !== undefined &&
+        lightboxStage.hasPointerCapture(event.pointerId)
+    ) {
+        lightboxStage.releasePointerCapture(event.pointerId);
+    }
+}
+
+lightboxStage.addEventListener("pointerup", stopDragging);
+lightboxStage.addEventListener("pointercancel", stopDragging);
+
 homeButton.addEventListener("click", showHomepage);
 closeLightboxButton.addEventListener("click", closeLightbox);
 previousImageButton.addEventListener("click", showPreviousImage);
@@ -600,10 +864,20 @@ document.addEventListener("keydown", (event) => {
     if (event.key === "ArrowRight") {
         showNextImage();
     }
+
+    if (event.key === "+" || event.key === "=") {
+        setZoom(zoomLevel + 0.25);
+    }
+
+    if (event.key === "-") {
+        setZoom(zoomLevel - 0.25);
+    }
+
+    if (event.key === "0") {
+        resetZoom();
+    }
 });
 
-window.addEventListener("popstate", () => {
-    openPageFromUrl();
-});
+window.addEventListener("popstate", openPageFromUrl);
 
 loadProducts();
