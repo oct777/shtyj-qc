@@ -15,6 +15,8 @@ let currentProduct = null;
 let currentCategory = null;
 let currentImages = [];
 let currentImageIndex = 0;
+let firstPageRender = true;
+let renderToken = 0;
 
 function escapeHtml(value) {
     return String(value)
@@ -46,6 +48,70 @@ function buildProductCoverPath(product) {
         encodePathPart(product.folder),
         encodePathPart(product.cover || "cover.jpg")
     ].join("/");
+}
+
+function wait(milliseconds) {
+    return new Promise((resolve) => {
+        window.setTimeout(resolve, milliseconds);
+    });
+}
+
+function revealItems() {
+    const items = app.querySelectorAll(".reveal-item");
+
+    items.forEach((item, index) => {
+        const limitedIndex = Math.min(index, 14);
+        item.style.setProperty(
+            "--reveal-delay",
+            `${limitedIndex * 42}ms`
+        );
+    });
+
+    requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+            items.forEach((item) => {
+                item.classList.add("is-visible");
+            });
+        });
+    });
+}
+
+async function renderPage(
+    html,
+    {
+        transition = true,
+        scrollToTop = true
+    } = {}
+) {
+    const thisRender = ++renderToken;
+
+    if (transition && !firstPageRender) {
+        app.classList.add("page-leaving");
+        await wait(150);
+    }
+
+    if (thisRender !== renderToken) {
+        return false;
+    }
+
+    app.innerHTML = html;
+    app.classList.remove("page-leaving");
+
+    app.classList.remove("page-entering");
+    void app.offsetWidth;
+    app.classList.add("page-entering");
+
+    revealItems();
+
+    if (scrollToTop) {
+        window.scrollTo({
+            top: 0,
+            behavior: firstPageRender ? "auto" : "smooth"
+        });
+    }
+
+    firstPageRender = false;
+    return true;
 }
 
 function updateUrl(productName = null, category = null) {
@@ -85,34 +151,41 @@ async function loadProducts() {
         }
 
         products = data.products;
-        openPageFromUrl();
+        await openPageFromUrl();
     } catch (error) {
         console.error(error);
 
-        app.innerHTML = `
-            <section class="error-message">
-                The archive could not load.
-                Make sure Live Server is running and products.json is valid.
-            </section>
-        `;
+        await renderPage(
+            `
+                <section class="error-message reveal-item">
+                    The archive could not load.
+                    Make sure Live Server is running and products.json is valid.
+                </section>
+            `,
+            {
+                transition: false
+            }
+        );
     }
 }
 
-function openPageFromUrl() {
+async function openPageFromUrl() {
     const parameters = new URLSearchParams(window.location.search);
 
     const requestedProduct = parameters.get("product");
     const requestedCategory = parameters.get("category");
 
     if (!requestedProduct) {
-        showHomepage(false);
+        await showHomepage(false);
         return;
     }
 
-    const product = products.find((item) => item.name === requestedProduct);
+    const product = products.find((item) => {
+        return item.name === requestedProduct;
+    });
 
     if (!product) {
-        showHomepage(false);
+        await showHomepage(false);
         return;
     }
 
@@ -120,14 +193,14 @@ function openPageFromUrl() {
         requestedCategory &&
         product.categories.includes(requestedCategory)
     ) {
-        showGallery(product, requestedCategory, false);
+        await showGallery(product, requestedCategory, false);
         return;
     }
 
-    showProduct(product, false);
+    await showProduct(product, false);
 }
 
-function showHomepage(pushHistory = true) {
+async function showHomepage(pushHistory = true) {
     currentProduct = null;
     currentCategory = null;
 
@@ -142,7 +215,7 @@ function showHomepage(pushHistory = true) {
 
         return `
             <button
-                class="product-card"
+                class="product-card reveal-item"
                 data-product-index="${index}"
                 aria-label="Open ${safeName}"
             >
@@ -173,8 +246,8 @@ function showHomepage(pushHistory = true) {
         `;
     }).join("");
 
-    app.innerHTML = `
-        <section class="archive-intro">
+    const rendered = await renderPage(`
+        <section class="archive-intro reveal-item">
             <div>
                 <p class="eyebrow">Digital QC Index</p>
                 <h1 class="display-title">Product<br>Archive</h1>
@@ -187,12 +260,16 @@ function showHomepage(pushHistory = true) {
             </p>
         </section>
 
-        <p class="section-label">Available products</p>
+        <p class="section-label reveal-item">Available products</p>
 
         <section class="product-list">
             ${productCards}
         </section>
-    `;
+    `);
+
+    if (!rendered) {
+        return;
+    }
 
     document.querySelectorAll(".product-card").forEach((button) => {
         button.addEventListener("click", () => {
@@ -200,8 +277,6 @@ function showHomepage(pushHistory = true) {
             showProduct(products[index]);
         });
     });
-
-    window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
 async function loadCategoryImages(product, category) {
@@ -235,11 +310,16 @@ async function showProduct(product, pushHistory = true) {
         updateUrl(product.name);
     }
 
-    app.innerHTML = `
-        <section class="loading-screen">
-            <p>Loading categories</p>
-        </section>
-    `;
+    await renderPage(
+        `
+            <section class="loading-screen">
+                <p>Loading categories</p>
+            </section>
+        `,
+        {
+            transition: true
+        }
+    );
 
     const categoryData = await Promise.all(
         product.categories.map(async (category) => {
@@ -258,7 +338,7 @@ async function showProduct(product, pushHistory = true) {
 
         return `
             <button
-                class="category-row"
+                class="category-row reveal-item"
                 data-category="${safeCategory}"
             >
                 <span class="category-index">
@@ -280,12 +360,12 @@ async function showProduct(product, pushHistory = true) {
     const safeSeason = escapeHtml(product.season);
     const safeCover = buildProductCoverPath(product);
 
-    app.innerHTML = `
-        <button id="backToProducts" class="back-link">
+    const rendered = await renderPage(`
+        <button id="backToProducts" class="back-link reveal-item">
             ← All products
         </button>
 
-        <section class="product-hero">
+        <section class="product-hero reveal-item">
             <div class="product-hero-image">
                 <img
                     src="${safeCover}"
@@ -314,15 +394,19 @@ async function showProduct(product, pushHistory = true) {
             </div>
         </section>
 
-        <section>
+        <section class="reveal-item">
             <p class="eyebrow">Select a category</p>
             <h2 class="categories-title">Image Index</h2>
-
-            <div class="category-list">
-                ${categoryRows}
-            </div>
         </section>
-    `;
+
+        <div class="category-list">
+            ${categoryRows}
+        </div>
+    `);
+
+    if (!rendered) {
+        return;
+    }
 
     document
         .getElementById("backToProducts")
@@ -333,8 +417,6 @@ async function showProduct(product, pushHistory = true) {
             showGallery(product, button.dataset.category);
         });
     });
-
-    window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
 async function showGallery(
@@ -349,11 +431,16 @@ async function showGallery(
         updateUrl(product.name, category);
     }
 
-    app.innerHTML = `
-        <section class="loading-screen">
-            <p>Loading photographs</p>
-        </section>
-    `;
+    await renderPage(
+        `
+            <section class="loading-screen">
+                <p>Loading photographs</p>
+            </section>
+        `,
+        {
+            transition: true
+        }
+    );
 
     currentImages = await loadCategoryImages(product, category);
 
@@ -363,7 +450,7 @@ async function showGallery(
 
         return `
             <button
-                class="gallery-item"
+                class="gallery-item reveal-item"
                 data-image-index="${index}"
                 aria-label="Open image ${index + 1}"
             >
@@ -376,12 +463,12 @@ async function showGallery(
         `;
     }).join("");
 
-    app.innerHTML = `
-        <button id="backToProduct" class="back-link">
+    const rendered = await renderPage(`
+        <button id="backToProduct" class="back-link reveal-item">
             ← ${escapeHtml(product.name)}
         </button>
 
-        <section class="gallery-header">
+        <section class="gallery-header reveal-item">
             <div>
                 <p class="eyebrow">QC Category</p>
                 <h1 class="gallery-title">
@@ -407,24 +494,28 @@ async function showGallery(
             currentImages.length > 0
                 ? `<section class="gallery">${galleryItems}</section>`
                 : `
-                    <section class="empty-message">
+                    <section class="empty-message reveal-item">
                         No photographs are currently available.
                     </section>
                 `
         }
-    `;
+    `);
+
+    if (!rendered) {
+        return;
+    }
 
     document
         .getElementById("backToProduct")
-        .addEventListener("click", () => showProduct(product));
+        .addEventListener("click", () => {
+            showProduct(product);
+        });
 
     document.querySelectorAll(".gallery-item").forEach((button) => {
         button.addEventListener("click", () => {
             openLightbox(Number(button.dataset.imageIndex));
         });
     });
-
-    window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
 function openLightbox(index) {
@@ -511,6 +602,8 @@ document.addEventListener("keydown", (event) => {
     }
 });
 
-window.addEventListener("popstate", openPageFromUrl);
+window.addEventListener("popstate", () => {
+    openPageFromUrl();
+});
 
 loadProducts();
