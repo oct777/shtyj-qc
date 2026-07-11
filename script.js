@@ -28,6 +28,8 @@ let dragStartX = 0;
 let dragStartY = 0;
 let hoverTimers = [];
 
+console.log("SHTYJ QC zoom fix loaded");
+
 function escapeHtml(value) {
     return String(value)
         .replaceAll("&", "&amp;")
